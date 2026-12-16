@@ -6,6 +6,14 @@
 
 > 这个仓库由我们实际在用的版本整理而来，已去掉个人路径、语音样本、模型文件、运行时数据和访问令牌。它是源码，不是开箱即用的发行包。
 
+## 下载
+
+- **[下载最新发行包（ZIP）](https://github.com/arcticfoxxue/dsh-body/releases/latest/download/dsh-body-v0.1.0.zip)**：带版本号的源码快照，解压后从本 README 的「快速开始」看起。
+- **[Releases 页面](https://github.com/arcticfoxxue/dsh-body/releases)**：版本说明、更新记录和所有附件。
+- 也可以在仓库首页点 **Code → Download ZIP** 下载当前 `main` 分支。
+
+> 发行包是源码包，不含角色模型、Cubism Core、IndexTTS2 权重、私人语音或个人数据。运行前请按下方步骤自备这些外部资源。
+
 ---
 
 ## 她是什么
