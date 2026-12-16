@@ -1,0 +1,13 @@
+# cordis.patch.yml —— 桥的「挂号单」：把 dsh-pet-bridge 插进 desktop profile 的 Loader 树。
+# 通过 package.json 的 dsh.bundle.patch 被识别；用 `dsh plugin add link:<目录>` 安装后自动生效。
+- insert:
+    - id: pet-bridge
+      name: dsh-pet-bridge
+      config:
+        port: 61944
+        mode: pet
+        # 语音对话：她的短回复直接走 TTS（外壳的 voicePrepare 管线），长句只出文字。
+        echoVoice: true
+        echoVoiceMaxChars: 80
+        # 主人自己在这个会话里打字时，回复也冒泡（想只对点触冒泡就改成 false）。
+        echoAnyReply: true

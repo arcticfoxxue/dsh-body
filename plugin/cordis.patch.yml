@@ -1,0 +1,12 @@
+- insert:
+    - id: huilan-pet
+      name: dsh-huilan-pet
+      config:
+        enabled: true
+        port: 61944
+        sayUrl: http://127.0.0.1:61943/say
+        agentPreset: standard
+        autoCreateSession: true
+        minIntervalMs: 1100
+        replyTimeoutMs: 45000
+        maxReplyChars: 120

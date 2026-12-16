@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Huilan Body",
+    "description": "Connect a Live2D desktop body to DeepSeek Harness: session bridge, touch interactions, custom IndexTTS2 voice, schedule and mood providers, local API and settings UI.",
+    "detail": "docs/DETAIL.md"
+  }
+}

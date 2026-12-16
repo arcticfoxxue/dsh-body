@@ -1,0 +1,18 @@
+{
+  "name": "dsh-pet-bridge",
+  "version": "0.2.2",
+  "description": "Reverse bridge: desktop pet touch events wake a dedicated DSH session (or the main one) as user messages.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "private": true,
+  "license": "MIT"
+}

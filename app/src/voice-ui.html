@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>pet voice</title>
+<style>
+  html,body{margin:0;background:#111;color:#ddd;font:13px/1.4 system-ui,sans-serif}
+  #s{padding:8px}
+</style>
+</head>
+<body>
+<div id="s">voice ready</div>
+<script>
+'use strict';
+// Hidden capture window.
+//  - single mode: one utterance per trigger; auto-stops on silence; stream closes after send.
+//  - always mode: stream stays open; VAD cuts utterances; after each send the shell closes the
+//    "gate" (audio discarded) until the model turn and TTS playback finish, then reopens it.
+const STATUS = document.getElementById('s');
+let ctx = null, stream = null, node = null, source = null;
+let recording = false;      // single-mode recording in progress
+let alwaysOn = false;       // always-mode engine running
+let gate = true;            // always-mode gate: false = discard audio
+let chunks = [], total = 0;
+let preRoll = [], preRollLen = 0;
+let inSpeech = false, silenceMs = 0, elapsedMs = 0, noSpeechMs = 0;
+let lastRms = 0, streamLabel = '';
+const MAX_MS = 20000;
+const NO_SPEECH_MS = 9000;
+const SILENCE_MS = 1400;
+// 自适应门限：固定 0.012 在这台机器上会被环境噪声（实测 0.019~0.029）一直触发，
+// 改成「最近 3 秒 RMS 的 20 分位」当噪声底，起说门限 = max(RMS_SPEECH_MIN, floor * SPEECH_FACTOR)。
+const RMS_SPEECH_MIN = 0.010;
+const SPEECH_FACTOR = 2.0;
+const PEAK_MIN = 0.020;     // 常开模式：整句峰值低于这个绝对值的多半是噪声/尾音，本地丢掉不转写
+const HYST = 0.55;          // 说话中判定「还在说」用门限的这个比例（迟滞）
+const PREROLL_MS = 450;
+const FLOOR_WINDOW = 36;    // 约 3 秒（每块 ~85ms）
+let floorRing = [], floor = 0.004, peakRms = 0, uttThr = RMS_SPEECH_MIN, voicedMs = 0;
+
+function pushFloor(rms) {
+  floorRing.push(rms);
+  if (floorRing.length > FLOOR_WINDOW) floorRing.shift();
+  if (!floorRing.length) return;
+  const sorted = floorRing.slice().sort((a, b) => a - b);
+  floor = sorted[Math.floor(sorted.length * 0.2)] || 0.0008;
+  if (floor < 0.0008) floor = 0.0008;
+}
+function speechThreshold() { return Math.max(RMS_SPEECH_MIN, floor * SPEECH_FACTOR); }
+
+function setStatus(s) { STATUS.textContent = s; }
+function post(path, body) {
+  return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json().catch(() => ({})));
+}
+function state(listening, extra) { post('/voice-state', Object.assign({ listening: !!listening }, extra || {})).catch(() => {}); }
+
+function downsampleTo16k(input, inRate) {
+  if (inRate === 16000) return input;
+  const ratio = inRate / 16000;
+  const outLen = Math.floor(input.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0, n = 0;
+    for (let j = start; j < end; j++) { sum += input[j]; n++; }
+    out[i] = n ? sum / n : 0;
+  }
+  return out;
+}
+
+function encodeWav(float32, rate) {
+  const samples = downsampleTo16k(float32, rate);
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVE');
+  w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  let o = 44;
+  for (let i = 0; i < samples.length; i++, o += 2) {
+    let s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Uint8Array(buf);
+}
+
+function toBase64(bytes) {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  return btoa(bin);
+}
+
+function resetUtterance() {
+  chunks = []; total = 0; preRoll = []; preRollLen = 0;
+  inSpeech = false; silenceMs = 0; elapsedMs = 0; noSpeechMs = 0;
+  peakRms = 0; voicedMs = 0; uttThr = speechThreshold();
+}
+function mergeChunks() {
+  const all = new Float32Array(total);
+  let o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  return all;
+}
+function cleanup() {
+  recording = false;
+  try { if (node) node.disconnect(); } catch {}
+  try { if (source) source.disconnect(); } catch {}
+  try { if (stream) stream.getTracks().forEach((t) => t.stop()); } catch {}
+  try { if (ctx && ctx.state !== 'closed') ctx.close(); } catch {}
+  node = source = stream = ctx = null;
+}
+
+async function openStream() {
+  const qs = new URLSearchParams(location.search);
+  const dev = qs.get('device') || '';
+  const raw = qs.get('raw') === '1';
+  const audio = raw
+    ? { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    : { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (dev) audio.deviceId = { exact: dev };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio });
+  } catch (e) {
+    setStatus('mic error: ' + e.message);
+    state(false, { error: e.message });
+    return false;
+  }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+  source = ctx.createMediaStreamSource(stream);
+  node = ctx.createScriptProcessor(4096, 1, 1);
+  try { const tr = stream.getAudioTracks()[0]; streamLabel = tr ? (tr.label || '') : ''; } catch {}
+  source.connect(node);
+  node.connect(ctx.destination);
+  return true;
+}
+
+// ---------- single mode ----------
+function singleProcess(ev) {
+  if (!recording) return;
+  const inp = ev.inputBuffer.getChannelData(0);
+  const copy = new Float32Array(inp.length); copy.set(inp);
+  chunks.push(copy); total += copy.length;
+  let sum = 0;
+  for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+  const rms = Math.sqrt(sum / copy.length);
+  lastRms = rms;
+  pushFloor(rms);
+  const chunkMs = (copy.length / ctx.sampleRate) * 1000;
+  elapsedMs += chunkMs;
+  if (!inSpeech) {
+    if (rms >= speechThreshold()) { inSpeech = true; uttThr = speechThreshold(); peakRms = rms; silenceMs = 0; noSpeechMs = 0; }
+    else noSpeechMs += chunkMs;
+  } else {
+    if (rms > peakRms) peakRms = rms;
+    if (rms >= uttThr * HYST) silenceMs = 0; else silenceMs += chunkMs;
+  }
+  if (inSpeech && silenceMs >= SILENCE_MS) return stop('silence');
+  if (!inSpeech && noSpeechMs >= NO_SPEECH_MS) return abort('no speech');
+  if (elapsedMs >= MAX_MS) return stop('max');
+}
+
+async function start() {
+  if (recording) return 'busy';
+  setStatus('starting');
+  if (!(await openStream())) return 'mic-error';
+  resetUtterance();
+  node.onaudioprocess = singleProcess;
+  recording = true;
+  setStatus('listening');
+  state(true, { device: streamLabel });
+  return 'started';
+}
+
+async function stop(reason) {
+  if (!recording) return 'idle';
+  recording = false;
+  const rate = ctx ? ctx.sampleRate : 48000;
+  const audio = mergeChunks();
+  cleanup();
+  setStatus('encoding');
+  if (audio.length < rate * 0.25) { setStatus('too short'); state(false, { error: 'too short', reason }); return 'too-short'; }
+  const wav = encodeWav(audio, rate);
+  setStatus('sending ' + Math.round(wav.length / 1024) + 'KB');
+  state(false, { sending: true });
+  try {
+    const r = await post('/voice', { audio: toBase64(wav), durationMs: Math.round((audio.length / rate) * 1000), reason, peak: +peakRms.toFixed(4), thr: +uttThr.toFixed(4) });
+    setStatus(r && r.ok ? ('ok: ' + (r.text || '')) : ('failed: ' + ((r && (r.error || r.skipped)) || 'unknown')));
+  } catch (e) { setStatus('post failed: ' + e.message); }
+  return 'done';
+}
+
+function abort(reason) {
+  recording = false;
+  cleanup();
+  setStatus('aborted: ' + reason);
+  state(false, { error: reason });
+  return 'aborted';
+}
+
+// ---------- always mode ----------
+function alwaysProcess(ev) {
+  if (!alwaysOn) return;
+  const inp = ev.inputBuffer.getChannelData(0);
+  const copy = new Float32Array(inp.length); copy.set(inp);
+  let sum = 0;
+  for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+  const rms = Math.sqrt(sum / copy.length);
+  lastRms = rms;
+  pushFloor(rms);
+  const chunkMs = (copy.length / ctx.sampleRate) * 1000;
+  if (!gate) { preRoll = []; preRollLen = 0; inSpeech = false; return; }
+  if (!inSpeech) {
+    preRoll.push(copy); preRollLen += chunkMs;
+    const keepMs = PREROLL_MS;
+    while (preRollLen > keepMs && preRoll.length > 1) {
+      const drop = preRoll.shift();
+      preRollLen -= (drop.length / ctx.sampleRate) * 1000;
+    }
+    if (rms >= speechThreshold()) {
+      inSpeech = true; silenceMs = 0; elapsedMs = 0;
+      uttThr = speechThreshold(); peakRms = rms; voicedMs = chunkMs;
+      chunks = preRoll.slice(); total = 0;
+      for (const c of chunks) total += c.length;
+      preRoll = []; preRollLen = 0;
+    }
+    return;
+  }
+  chunks.push(copy); total += copy.length; elapsedMs += chunkMs;
+  if (rms > peakRms) peakRms = rms;
+  if (rms >= uttThr * HYST) { silenceMs = 0; voicedMs += chunkMs; } else silenceMs += chunkMs;
+  if (silenceMs >= SILENCE_MS || elapsedMs >= MAX_MS) alwaysFinalize();
+}
+
+async function alwaysFinalize() {
+  if (!alwaysOn) return;
+  gate = false;
+  const rate = ctx ? ctx.sampleRate : 48000;
+  const audio = mergeChunks();
+  const peak = peakRms, thr = uttThr, voiced = voicedMs;
+  resetUtterance();
+  setStatus('heard, sending');
+  if (audio.length < rate * 0.35) {
+    setStatus('too short, keep listening');
+    gate = true;   // nothing sent: resume immediately
+    return;
+  }
+  // 只比门限高一点点的多半是环境噪声/她自己的尾音：本地丢掉，别浪费一次转写。
+  if (peak < Math.max(PEAK_MIN, thr * 1.15) || voiced < 250) {
+    setStatus('too quiet, skip');
+    state(false, { error: 'too quiet', peak: +peak.toFixed(4), thr: +thr.toFixed(4), voicedMs: Math.round(voiced) });
+    gate = true;
+    return;
+  }
+  state(true, { sending: true });
+  try {
+    const r = await post('/voice', { audio: toBase64(encodeWav(audio, rate)), durationMs: Math.round((audio.length / rate) * 1000), reason: 'always', peak: +peak.toFixed(4), thr: +thr.toFixed(4) });
+    setStatus(r && r.ok ? ('ok: ' + (r.text || '')) : ('failed: ' + ((r && (r.error || r.skipped)) || 'unknown')));
+  } catch (e) {
+    setStatus('post failed: ' + e.message);
+    gate = true;   // network error: let the user retry
+  }
+  // gate stays closed until the shell calls __voiceGate(true) after the reply + TTS.
+}
+
+async function alwaysStart() {
+  if (alwaysOn) return 'already';
+  setStatus('starting always');
+  if (!(await openStream())) return 'mic-error';
+  alwaysOn = true;
+  gate = true;
+  resetUtterance();
+  node.onaudioprocess = alwaysProcess;
+  setStatus('always listening');
+  state(true, { mode: 'always', device: streamLabel });
+  return 'started';
+}
+
+function alwaysStop() {
+  if (!alwaysOn) return 'stopped';
+  alwaysOn = false;
+  gate = false;
+  resetUtterance();
+  cleanup();
+  setStatus('always stopped');
+  state(false, { mode: 'always' });
+  return 'stopped';
+}
+
+window.__voiceToggle = async function () {
+  if (recording) return stop('manual');
+  return start();
+};
+window.__voiceStopSingle = async function () {
+  if (recording) return stop('mode-switch');
+  return 'idle';
+};
+window.__voiceAlwaysStart = alwaysStart;
+window.__voiceAlwaysStop = alwaysStop;
+window.__voiceGate = function (open) {
+  gate = !!open;
+  if (gate) { resetUtterance(); }
+  setStatus(gate ? 'always listening' : 'waiting for reply');
+  return gate;
+};
+window.__voiceState = function () {
+  return { recording, alwaysOn, gate, chunks: chunks.length, ms: Math.round(elapsedMs), rms: +lastRms.toFixed(4), device: streamLabel,
+    floor: +floor.toFixed(4), thr: +speechThreshold().toFixed(4), peak: +peakRms.toFixed(4), voicedMs: Math.round(voicedMs) };
+};
+setStatus('voice ready');
+</script>
+</body>
+</html>

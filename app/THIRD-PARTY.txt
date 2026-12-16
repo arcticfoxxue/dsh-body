@@ -1,0 +1,101 @@
+whale-pet-shell · Third-Party Components and Notices
+===================================================
+
+In one sentence: this npm package contains **only our own MIT code**. Jingyu
+(Jingyu Live2D Agent), the Live2D model, the Live2D Cubism Core, and Electron are
+**not** in the package and are **not** redistributed by us.
+
+Chinese version: 许可.md
+
+------------------------------------------------------------------------
+1. SHIPPED WITH THIS PACKAGE (our MIT code)
+------------------------------------------------------------------------
+
+whale-pet-shell shell code           MIT    src/ cli/ tools/ scripts/ integ/
+  Window, tray, click-through, panels, interactions, CLI, tools.
+  License: see LICENSE.
+
+dsh-pet-bridge (optional DSH plugin)  MIT    bridge/dsh-pet-bridge/
+  Included in the tarball because it is part of this project; it is only
+  useful when installed into DSH. No dependencies beyond node:*.
+
+Jingyu patch script                  MIT    patch/apply-jingyu.mjs
+  Contains only our own diff and anchors, never Jingyu's source.
+
+Icons                                MIT    assets/icon-16/32/64/256.png
+  Made for this project.
+
+Documentation and metadata           MIT    README.md README.en.md
+  CHANGELOG.md THIRD-PARTY.txt 许可.md locale/*.json
+
+You may use, modify, and redistribute the above under the MIT terms, keeping
+the copyright and permission notice.
+
+------------------------------------------------------------------------
+2. NOT SHIPPED — PROVIDED BY THE USER
+------------------------------------------------------------------------
+
+Jingyu Live2D Agent 1.4.0-beta.3
+  License status: NO open-source or redistribution license granted by its
+  author; all rights reserved.
+  We do not copy its source. We call its stage/motion HTTP API and apply a
+  minimal local patch. Obtain it from the author's channel.
+  Author's channel: https://www.bilibili.com/video/BV1KmxY66EZ3/
+
+Live2D model and character assets
+  License status: owned by the model's author; terms set by that author.
+  No model, texture, moc3, or physics file is included here. Installing this
+  package grants no right to redistribute any character asset.
+
+Live2D Cubism Core (live2dcubismcore.min.js)
+  License status: Live2D proprietary software license. Available only through
+  the official SDK.
+  Neither this package nor the repository contains the file. Obtain it under
+  the official EULA and place it in Jingyu's web/vendor/.
+  SDK:     https://www.live2d.com/en/sdk/download/web/
+  License: https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html
+
+Electron
+  License: MIT. https://github.com/electron/electron
+  The runtime binary is about 250 MB and is NOT part of the npm tarball; the
+  shell downloads it on first enable.
+
+Node.js >= 20
+  License: MIT. https://nodejs.org/
+  Runtime environment; not distributed.
+
+Python 3.10+
+  License: PSF. Required by Jingyu; provided by the user.
+
+PixiJS / pixi-live2d-display
+  License: MIT. https://github.com/pixijs/pixijs
+  https://github.com/guansss/pixi-live2d-display
+  Dependencies on Jingyu's side; not distributed here.
+
+Live2D Cubism Web Framework
+  License: Live2D Open Software License.
+  https://github.com/Live2D/CubismWebFramework/blob/develop/LICENSE.md
+  Used on Jingyu's side; not distributed here.
+
+------------------------------------------------------------------------
+3. SCOPE
+------------------------------------------------------------------------
+
+* This package's MIT license covers our code only; it does not extend to any
+  component in section 2.
+* Components you obtain yourself remain governed by their own licenses; those
+  third-party terms take precedence over this project's MIT license.
+* If you redistribute this package, keep LICENSE, THIRD-PARTY.txt, and
+  许可.md, and do not add Jingyu's source, any model, or the Cubism Core to
+  the redistributed bundle.
+
+------------------------------------------------------------------------
+4. CREDITS
+------------------------------------------------------------------------
+
+Upstream whale-pet-shell (MIT): this project is a heavily modified derivative.
+The author of Jingyu Live2D Agent: stage, motion compilation, expressions and
+outfit switching come from it.
+The model's author: the character and its assets are theirs.
+Live2D Inc.: Cubism Core and Cubism Web Framework.
+The Electron and Node.js communities.

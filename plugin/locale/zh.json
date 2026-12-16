@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "回澜的身体",
+    "description": "给回澜 Live2D 身体接上 DSH：会话桥、右键触摸、自定义 IndexTTS2 语音、作息与心情接口、外部 API 和设置页。",
+    "detail": "docs/DETAIL.md"
+  }
+}

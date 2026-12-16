@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>pet menu</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; user-select: none;
+    font: 13px/1.4 "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; color: #1b1b1b; }
+  .panel { position: absolute; box-sizing: border-box; background: rgba(249,249,249,.985);
+    border: 1px solid rgba(0,0,0,.15); border-radius: 10px; box-shadow: 0 10px 26px rgba(0,0,0,.24); }
+  .row { height: 28px; margin: 1px 5px; border-radius: 5px; display: flex; align-items: center;
+    gap: 6px; padding: 0 10px 0 4px; white-space: nowrap; }
+  .row:hover { background: #e7e7e7; }
+  .row.active { background: #dedede; }
+  .row.disabled { color: #9b9b9b; }
+  .row.disabled:hover { background: transparent; }
+  .chk { width: 16px; flex: 0 0 16px; text-align: center; font-size: 12px; color: #2b579a; }
+  .lbl { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .arr { flex: 0 0 auto; font-size: 11px; color: #777; }
+  .sep { height: 1px; background: rgba(0,0,0,.12); margin: 4px 10px; }
+</style>
+</head>
+<body>
+<script>
+// 自绘多级菜单：所有已展开的面板同时在场，点完一项不收起，点别处/再右键/ESC 才关。
+const { ipcRenderer } = require('electron');
+
+const PW = 248;        // 每级面板宽度
+const GAP = 2;         // 面板水平间距
+const PAD = 6;         // 外边距
+const VPAD = 5;        // 面板内上下留白
+const ROW_H = 30;      // 普通行（28 + 上下 margin 2）
+const SEP_H = 9;       // 分隔线
+
+let model = { items: [], open: [] };
+let open = [];
+
+function nodeById(items, id) {
+  for (const it of items) {
+    if (it.id === id) return it;
+    if (it.children) { const r = nodeById(it.children, id); if (r) return r; }
+  }
+  return null;
+}
+
+function buildPanels() {
+  const panels = [];
+  let items = model.items;
+  let top = PAD;
+  while (true) {
+    const rows = [];
+    let y = VPAD;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const h = it.type === 'separator' ? SEP_H : ROW_H;
+      rows.push({ it, offset: y, h });
+      y += h;
+    }
+    panels.push({ items, rows, left: PAD + panels.length * (PW + GAP), top, width: PW, height: y + VPAD });
+    const nextId = open[panels.length - 1];
+    if (!nextId) break;
+    const node = nodeById(items, nextId);
+    if (!node || !node.children) break;
+    // 和父面板顶部对齐：鼠标在选项之间移动时子菜单不再上下跳
+    top = panels[panels.length - 1].top;
+    items = node.children;
+  }
+  return panels;
+}
+
+function draw() {
+  const panels = buildPanels();
+  const frag = document.createDocumentFragment();
+  let maxRight = 0, maxBottom = 0;
+  for (let d = 0; d < panels.length; d++) {
+    const p = panels[d];
+    const el = document.createElement('div');
+    el.className = 'panel';
+    el.style.left = p.left + 'px';
+    el.style.top = p.top + 'px';
+    el.style.width = p.width + 'px';
+    el.style.height = p.height + 'px';
+    for (const row of p.rows) {
+      const it = row.it;
+      if (it.type === 'separator') {
+        const s = document.createElement('div');
+        s.className = 'sep';
+        s.style.marginTop = (row.offset - p.rows[0].offset + 4) + 'px';
+        s.style.marginBottom = '0';
+        s.style.position = 'relative';
+        el.appendChild(s);
+        continue;
+      }
+      const r = document.createElement('div');
+      r.className = 'row' + (it.enabled === false ? ' disabled' : '') + (open[d] === it.id ? ' active' : '');
+      r.style.position = 'absolute';
+      r.style.left = '5px';
+      r.style.right = '5px';
+      r.style.top = row.offset + 'px';
+      r.style.margin = '0';
+      r.style.height = '28px';
+      const chk = document.createElement('span');
+      chk.className = 'chk';
+      chk.textContent = it.type === 'checkbox' ? (it.checked ? '✓' : '') : (it.type === 'radio' ? (it.checked ? '●' : '') : '');
+      const lbl = document.createElement('span');
+      lbl.className = 'lbl';
+      lbl.textContent = it.label;
+      r.appendChild(chk);
+      r.appendChild(lbl);
+      if (it.children && it.children.length) {
+        const a = document.createElement('span');
+        a.className = 'arr';
+        a.textContent = '›';
+        r.appendChild(a);
+        r.addEventListener('mouseenter', () => { if (it.enabled === false) return; setOpen(d, it.id); });
+        r.addEventListener('click', () => { if (it.enabled === false) return; setOpen(d, it.id); });
+      } else {
+        r.addEventListener('click', () => {
+          if (it.enabled === false) return;
+          ipcRenderer.send('menu:invoke', { id: it.id, checked: !it.checked });
+        });
+      }
+      el.appendChild(r);
+    }
+    frag.appendChild(el);
+    maxRight = Math.max(maxRight, p.left + p.width);
+    maxBottom = Math.max(maxBottom, p.top + p.height);
+  }
+  document.body.innerHTML = '';
+  document.body.appendChild(frag);
+  // 等两帧再报尺寸：主进程收到后才显示窗口，这样窗口第一次出现时已经有内容，不会闪白
+  const size = { w: maxRight + PAD, h: maxBottom + PAD };
+  // 窗口隐藏时 rAF 可能不触发，用定时器最稳
+  setTimeout(() => ipcRenderer.send('menu:size', size), 40);
+}
+
+function setOpen(depth, id, remember) {
+  if (open[depth] === id) return;      // 已经是这一层了：别再重画（hover 会反复触发）
+  const next = open.slice(0, depth);
+  next.push(id);
+  open = next;
+  draw();
+  if (remember !== false) ipcRenderer.send('menu:open', open);
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('contextmenu', (e) => { e.preventDefault(); ipcRenderer.send('menu:close'); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') ipcRenderer.send('menu:close'); });
+  // 窗口铺到面板之外是透明的，点到空白处也算「点别处」
+  document.addEventListener('mousedown', (e) => { if (e.target === document.body) ipcRenderer.send('menu:close'); });
+});
+
+ipcRenderer.on('menu:data', (_e, m) => {
+  model = m || { items: [], open: [] };
+  const valid = [];
+  let items = model.items;
+  for (const id of (model.open || [])) {
+    const node = nodeById(items, id);
+    if (!node || !node.children) break;
+    valid.push(id);
+    items = node.children;
+  }
+  open = valid;
+  draw();
+});
+</script>
+</body>
+</html>

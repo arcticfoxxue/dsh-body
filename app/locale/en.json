@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Desktop Pet / Whale Pet",
+    "description": "A desktop Live2D pet that starts and stops with the DSH plugin: tap her to send a message to the session, replies show up in a speech bubble, and optional text-to-speech reads them aloud."
+  }
+}

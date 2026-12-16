@@ -1,0 +1,53 @@
+# dependencies and local runtimes
+node_modules/
+app/node_modules/
+**/__pycache__/
+*.pyc
+*.pyo
+.env
+.env.*
+
+# local body data / secrets / recordings
+data/
+**/data/*.json
+**/voice/
+*.log
+integration-token
+session-override.txt
+config.json
+interfaces.json
+*.wav
+*.wav.tmp
+*.mp3
+*.m4a
+*.ogg
+*.dmp
+
+# local experiments and backups
+*.bak
+*.bak-*
+*.bak.*
+*_bak/
+*.tmp
+_tmp/
+dist/
+*.tgz
+
+# model / Live2D binaries must be supplied by the user
+*.moc3
+*.moc
+*.model3.json
+*.cdi3.json
+*.physics3.json
+*.exp3.json
+*.pose3.json
+*.motion3.json
+engine/web/vendor/
+live2dcubismcore.min.js
+models/
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
